@@ -1,0 +1,77 @@
+openapi: 3.1.0
+info:
+  title: Relay API
+  version: 0.1.0
+  description: "Co-op Sessions UDP relay: HTTP health and stats. The relay protocol itself is UDP (TECH_SPEC §11)."
+  license:
+    name: AGPL-3.0-only
+    identifier: AGPL-3.0-only
+servers:
+  - url: http://localhost:8700
+    description: Local Compose gateway
+tags:
+  - name: health
+paths:
+  /relay/healthz:
+    get:
+      operationId: getHealth
+      tags: [health]
+      summary: Liveness
+      responses:
+        '200':
+          $ref: 'components.yaml#/components/responses/Health'
+  /relay/readyz:
+    get:
+      operationId: getReady
+      tags: [health]
+      summary: Readiness, checking every dependency now
+      responses:
+        '200':
+          $ref: 'components.yaml#/components/responses/Ready'
+        '503':
+          $ref: 'components.yaml#/components/responses/NotReady'
+  /relay/version:
+    get:
+      operationId: getVersion
+      tags: [health]
+      summary: Build version
+      responses:
+        '200':
+          $ref: 'components.yaml#/components/responses/Version'
+  /relay/internal/sessions/{lobby}/kick:
+    post:
+      operationId: kickSlot
+      tags: [internal]
+      summary: Remove a member from a live session (called by Squire)
+      security: [{ internalToken: [] }]
+      parameters:
+        - { name: lobby, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [slot]
+              properties:
+                slot: { type: integer, minimum: 0, maximum: 7 }
+      responses:
+        '204': { description: Kicked }
+        '404': { description: No such session or member on this relay }
+  /relay/internal/sessions/{lobby}/end:
+    post:
+      operationId: endSession
+      tags: [internal]
+      summary: End a live session for everyone (called by Squire)
+      security: [{ internalToken: [] }]
+      parameters:
+        - { name: lobby, in: path, required: true, schema: { type: string } }
+      responses:
+        '204': { description: Ended }
+        '404': { description: No such session on this relay }
+components:
+  securitySchemes:
+    internalToken:
+      type: apiKey
+      in: header
+      name: X-Guild-Internal

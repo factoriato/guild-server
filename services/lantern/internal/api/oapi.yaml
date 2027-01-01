@@ -1,0 +1,10 @@
+package: api
+generate:
+  std-http-server: true
+  strict-server: true
+  models: true
+output: api.gen.go
+import-mapping:
+  components.yaml: github.com/factoriato/guild-server/internal/apitypes
+output-options:
+  skip-prune: false

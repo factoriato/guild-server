@@ -1,0 +1,24 @@
+<!-- Lantern tiered storage (TECH_SPEC §6.2, ADR 0002): recent parts on the
+     local disk, parts older than 30 days on S3-compatible object storage. -->
+<clickhouse>
+  <storage_configuration>
+    <disks>
+      <cold>
+        <type>s3</type>
+        <endpoint>http://objects:8333/guild-lantern-cold/data/</endpoint>
+        <access_key_id from_env="GUILD_S3_ACCESS_KEY"/>
+        <secret_access_key from_env="GUILD_S3_SECRET_KEY"/>
+        <region>us-east-1</region>
+        <skip_access_check>true</skip_access_check>
+      </cold>
+    </disks>
+    <policies>
+      <tiered>
+        <volumes>
+          <hot><disk>default</disk></hot>
+          <cold><disk>cold</disk></cold>
+        </volumes>
+      </tiered>
+    </policies>
+  </storage_configuration>
+</clickhouse>

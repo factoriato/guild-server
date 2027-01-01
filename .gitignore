@@ -1,0 +1,15 @@
+.DS_Store
+node_modules/
+.venv/
+__pycache__/
+*.pyc
+.env
+.env.*
+!.env.example
+dist/
+coverage/
+*.test
+/bin/
+playwright-report/
+test-results/
+deploy/compose/backups/

@@ -1,0 +1,739 @@
+openapi: 3.1.0
+info:
+  title: Lantern API
+  version: 0.1.0
+  description: "Lantern: analytics and stability (events, summaries, crashes, retention, export)."
+  license:
+    name: AGPL-3.0-only
+    identifier: AGPL-3.0-only
+servers:
+  - url: http://localhost:8700
+    description: Local Compose gateway
+tags:
+  - name: health
+  - name: ingest
+  - name: dashboards
+  - name: crashes
+  - name: funnels
+  - name: schema
+  - name: drilldown
+  - name: export
+paths:
+  /lantern/v1/events:
+    post:
+      operationId: ingestEvents
+      tags: [ingest]
+      summary: "Send a batch of events (≤ 500 events, ≤ 1 MB decompressed; gzip accepted)"
+      security: [{ publicKey: [], playerToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EventBatch' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IngestResult' }
+        default: { $ref: '#/components/responses/Error' }
+  /lantern/v1/server/events:
+    post:
+      operationId: ingestServerEvents
+      tags: [ingest]
+      summary: "Send events from a game server (each event names its player)"
+      security: [{ serverKey: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ServerEventBatch' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IngestResult' }
+        default: { $ref: '#/components/responses/Error' }
+  /lantern/v1/crashes:
+    post:
+      operationId: ingestCrash
+      tags: [ingest]
+      summary: "Send one crash or error report (≤ 1 MB)"
+      security: [{ publicKey: [], playerToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CrashReport' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrashResult' }
+        default: { $ref: '#/components/responses/Error' }
+  /lantern/api/orgs/{org}/games/{game}/envs/{env}/overview:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+    get:
+      operationId: getOverview
+      tags: [dashboards]
+      summary: "Daily active players, new players, sessions (from daily summaries)"
+      parameters:
+        - { name: days, in: query, schema: { type: integer, minimum: 1, maximum: 760, default: 30 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Overview' }
+        default: { $ref: '#/components/responses/Error' }
+  /lantern/api/orgs/{org}/games/{game}/envs/{env}/retention:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+    get:
+      operationId: getRetention
+      tags: [dashboards]
+      summary: "D1/D7/D30 retention by install cohort (from summaries)"
+      parameters:
+        - { name: days, in: query, schema: { type: integer, minimum: 1, maximum: 760, default: 30 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Retention' }
+        default: { $ref: '#/components/responses/Error' }
+  /lantern/api/orgs/{org}/games/{game}/envs/{env}/events/top:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+    get:
+      operationId: getTopEvents
+      tags: [dashboards]
+      summary: "Events by volume (from summaries)"
+      parameters:
+        - { name: days, in: query, schema: { type: integer, minimum: 1, maximum: 760, default: 30 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/EventCount' } }
+        default: { $ref: '#/components/responses/Error' }
+  /lantern/api/orgs/{org}/games/{game}/envs/{env}/release-health:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+    get:
+      operationId: getReleaseHealth
+      tags: [dashboards]
+      summary: "Crash-free sessions per build (from summaries)"
+      parameters:
+        - { name: days, in: query, schema: { type: integer, minimum: 1, maximum: 760, default: 30 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/BuildHealth' } }
+        default: { $ref: '#/components/responses/Error' }
+  /lantern/api/orgs/{org}/games/{game}/envs/{env}/crashes:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+    get:
+      operationId: listCrashGroups
+      tags: [crashes]
+      summary: "Crash and error groups (from summaries)"
+      parameters:
+        - { name: days, in: query, schema: { type: integer, minimum: 1, maximum: 760, default: 30 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/CrashGroup' } }
+        default: { $ref: '#/components/responses/Error' }
+  /lantern/api/orgs/{org}/games/{game}/envs/{env}/crashes/{signature}:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+      - { name: signature, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getCrashGroup
+      tags: [crashes]
+      summary: "One group with recent reports (raw window only)"
+      parameters:
+        - { name: days, in: query, schema: { type: integer, minimum: 1, maximum: 760, default: 30 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrashGroupDetail' }
+        default: { $ref: '#/components/responses/Error' }
+  /lantern/api/orgs/{org}/games/{game}/envs/{env}/crashes/{signature}/reports/{report}:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+      - { name: signature, in: path, required: true, schema: { type: string } }
+      - { name: report, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getCrashReport
+      tags: [crashes]
+      summary: "A stored crash payload"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CrashPayload' }
+        default: { $ref: '#/components/responses/Error' }
+  /lantern/api/orgs/{org}/games/{game}/envs/{env}/funnels:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+    get:
+      operationId: listFunnels
+      tags: [funnels]
+      summary: "Funnels defined for this environment"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Funnel' } }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      operationId: createFunnel
+      tags: [funnels]
+      summary: "Define a funnel (2–10 steps)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FunnelInput' }
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Funnel' }
+        default: { $ref: '#/components/responses/Error' }
+  /lantern/api/orgs/{org}/games/{game}/envs/{env}/funnels/{funnel}:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+      - { name: funnel, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: deleteFunnel
+      tags: [funnels]
+      summary: "Delete a funnel"
+      responses:
+        '204': { description: Done }
+        default: { $ref: '#/components/responses/Error' }
+  /lantern/api/orgs/{org}/games/{game}/envs/{env}/funnels/{funnel}/results:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+      - { name: funnel, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getFunnelResults
+      tags: [funnels]
+      summary: "Players reaching each step (from summaries)"
+      parameters:
+        - { name: days, in: query, schema: { type: integer, minimum: 1, maximum: 760, default: 30 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FunnelResults' }
+        default: { $ref: '#/components/responses/Error' }
+  /lantern/api/orgs/{org}/games/{game}/envs/{env}/schema:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+    get:
+      operationId: listEventSchema
+      tags: [schema]
+      summary: "Event names seen in this environment"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SchemaList' }
+        default: { $ref: '#/components/responses/Error' }
+  /lantern/api/orgs/{org}/games/{game}/envs/{env}/schema/{name}:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+      - { name: name, in: path, required: true, schema: { type: string } }
+    patch:
+      operationId: setEventStatus
+      tags: [schema]
+      summary: "Block or unblock an event name"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EventStatusInput' }
+      responses:
+        '204': { description: Done }
+        default: { $ref: '#/components/responses/Error' }
+  /lantern/api/orgs/{org}/games/{game}/envs/{env}/players/{player}/events:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+      - { name: player, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getPlayerEvents
+      tags: [drilldown]
+      summary: "A player's recent raw events (only inside the raw retention window)"
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/RawEvent' } }
+        default: { $ref: '#/components/responses/Error' }
+  /lantern/api/orgs/{org}/games/{game}/envs/{env}/export/destination:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+    get:
+      operationId: getExportDestination
+      tags: [export]
+      summary: "The customer bucket events are exported to"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExportDestination' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      operationId: setExportDestination
+      tags: [export]
+      summary: "Set the export bucket (Owner, Admin)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExportDestinationInput' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExportDestination' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: deleteExportDestination
+      tags: [export]
+      summary: "Stop exporting"
+      responses:
+        '204': { description: Done }
+        default: { $ref: '#/components/responses/Error' }
+  /lantern/api/orgs/{org}/games/{game}/envs/{env}/export/runs:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+    get:
+      operationId: listExportRuns
+      tags: [export]
+      summary: "Recent export runs"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/ExportRun' } }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      operationId: runExport
+      tags: [export]
+      summary: "Export a range of days now (up to 31)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExportRangeInput' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/ExportRun' } }
+        default: { $ref: '#/components/responses/Error' }
+  /lantern/api/orgs/{org}/games/{game}/envs/{env}/settings:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+    get:
+      operationId: getLanternSettings
+      tags: [dashboards]
+      summary: "Retention windows, event quota and sampling state"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LanternSettings' }
+        default: { $ref: '#/components/responses/Error' }
+  /lantern/healthz:
+    get:
+      operationId: getHealth
+      tags: [health]
+      summary: Liveness
+      responses:
+        '200':
+          $ref: 'components.yaml#/components/responses/Health'
+  /lantern/readyz:
+    get:
+      operationId: getReady
+      tags: [health]
+      summary: Readiness, checking every dependency now
+      responses:
+        '200':
+          $ref: 'components.yaml#/components/responses/Ready'
+        '503':
+          $ref: 'components.yaml#/components/responses/NotReady'
+  /lantern/version:
+    get:
+      operationId: getVersion
+      tags: [health]
+      summary: Build version
+      responses:
+        '200':
+          $ref: 'components.yaml#/components/responses/Version'
+components:
+  securitySchemes:
+    session: { type: apiKey, in: cookie, name: guild_session }
+    publicKey: { type: apiKey, in: header, name: X-Guild-Key }
+    serverKey: { type: http, scheme: bearer }
+    playerToken: { type: http, scheme: bearer, bearerFormat: JWT }
+  parameters:
+    OrgParam: { name: org, in: path, required: true, schema: { type: string } }
+    GameParam: { name: game, in: path, required: true, schema: { type: string } }
+    EnvParam: { name: env, in: path, required: true, schema: { type: string } }
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: 'components.yaml#/components/schemas/Error' }
+  schemas:
+    Event:
+      type: object
+      required: [event_id, name, ts]
+      description: See contracts/events/event.schema.json. Scope and player come from the token.
+      properties:
+        event_id: { type: string, format: uuid }
+        name: { type: string, pattern: '^[a-z][a-z0-9_]{0,63}$' }
+        ts: { type: string, format: date-time }
+        session_id: { type: string, maxLength: 64 }
+        app_version: { type: string, maxLength: 32 }
+        build: { type: string, maxLength: 32 }
+        platform: { type: string, maxLength: 32 }
+        sdk: { type: string, maxLength: 32 }
+        consent: { type: boolean, default: true }
+        experiment_id: { type: string, maxLength: 64 }
+        variant: { type: string, maxLength: 64 }
+        properties: { type: object, additionalProperties: true }
+    EventBatch:
+      type: object
+      required: [events]
+      properties:
+        events:
+          type: array
+          maxItems: 500
+          description: Events in the Event shape. Each is validated on its own, so one bad event doesn't fail the batch.
+          items: { type: object, additionalProperties: true }
+    ServerEvent:
+      allOf:
+        - $ref: '#/components/schemas/Event'
+        - type: object
+          required: [player_id]
+          properties:
+            player_id: { type: string }
+    ServerEventBatch:
+      type: object
+      required: [events]
+      properties:
+        events:
+          type: array
+          maxItems: 500
+          description: Events in the ServerEvent shape, validated one by one.
+          items: { type: object, additionalProperties: true }
+    Rejection:
+      type: object
+      required: [index, code]
+      properties:
+        index: { type: integer }
+        code: { type: string, description: 'event_too_large, too_many_properties, property_too_large, invalid_name, invalid_event_id, blocked, event_name_limit' }
+    IngestResult:
+      type: object
+      required: [accepted, duplicates, rejected, sampled_out, consent_dropped]
+      properties:
+        accepted: { type: integer }
+        duplicates: { type: integer }
+        sampled_out: { type: integer, description: Custom events dropped by over-quota sampling }
+        consent_dropped: { type: integer }
+        rejected: { type: array, items: { $ref: '#/components/schemas/Rejection' } }
+    StackFrame:
+      type: object
+      properties:
+        function: { type: string }
+        file: { type: string }
+        line: { type: integer }
+        module: { type: string }
+    CrashReport:
+      type: object
+      required: [report_id, ts, exception_type]
+      properties:
+        report_id: { type: string, format: uuid }
+        ts: { type: string, format: date-time }
+        kind: { type: string, enum: [crash, error], default: crash }
+        exception_type: { type: string, maxLength: 256 }
+        message: { type: string, maxLength: 4096 }
+        frames: { type: array, maxItems: 256, items: { $ref: '#/components/schemas/StackFrame' } }
+        session_id: { type: string }
+        app_version: { type: string }
+        build: { type: string }
+        platform: { type: string }
+        device: { type: object, additionalProperties: true, description: Model, OS, memory. No identifiers. }
+        breadcrumbs: { type: array, maxItems: 50, items: { type: object, additionalProperties: true } }
+    CrashResult:
+      type: object
+      required: [signature, payload_stored, duplicate]
+      properties:
+        signature: { type: string }
+        payload_stored: { type: boolean, description: 'false when sampled (after 1,000 reports per group per day)' }
+        duplicate: { type: boolean }
+    DayStat:
+      type: object
+      required: [day, dau, mau, new_players, sessions, avg_session_seconds, sampled]
+      properties:
+        day: { type: string, format: date }
+        dau: { type: integer, format: int64 }
+        mau: { type: integer, format: int64 }
+        new_players: { type: integer, format: int64 }
+        sessions: { type: integer, format: int64 }
+        avg_session_seconds: { type: number }
+        sampled: { type: boolean }
+    Overview:
+      type: object
+      required: [days, computed_at_known]
+      properties:
+        days: { type: array, items: { $ref: '#/components/schemas/DayStat' } }
+        computed_at: { type: string, format: date-time, description: When the newest summary was computed }
+        computed_at_known: { type: boolean, description: false = no summary computed yet }
+    Cohort:
+      type: object
+      required: [cohort_day, size]
+      properties:
+        cohort_day: { type: string, format: date }
+        size: { type: integer, format: int64 }
+        d1: { type: number, description: Share 0–1; absent until the day is reached }
+        d7: { type: number }
+        d30: { type: number }
+    Retention:
+      type: object
+      required: [cohorts]
+      properties:
+        cohorts: { type: array, items: { $ref: '#/components/schemas/Cohort' } }
+        avg_d1: { type: number }
+        avg_d7: { type: number }
+        avg_d30: { type: number }
+    EventCount:
+      type: object
+      required: [name, events, players, core, sampled]
+      properties:
+        name: { type: string }
+        events: { type: number, description: Estimated count (sample weights applied) }
+        players: { type: integer, format: int64 }
+        core: { type: boolean }
+        sampled: { type: boolean }
+    BuildHealth:
+      type: object
+      required: [build, app_version, sessions, crashed_sessions, crash_free_sessions, crashes]
+      properties:
+        build: { type: string }
+        app_version: { type: string }
+        sessions: { type: integer, format: int64 }
+        crashed_sessions: { type: integer, format: int64 }
+        crash_free_sessions: { type: number, description: 0–1 }
+        crashes: { type: integer, format: int64 }
+    CrashGroup:
+      type: object
+      required: [signature, exception_type, message, top_frame, reports, players, builds, first_seen, last_seen]
+      properties:
+        signature: { type: string }
+        exception_type: { type: string }
+        message: { type: string }
+        top_frame: { type: string }
+        reports: { type: integer, format: int64 }
+        players: { type: integer, format: int64 }
+        builds: { type: array, items: { type: string } }
+        first_seen: { type: string, format: date }
+        last_seen: { type: string, format: date }
+    CrashSample:
+      type: object
+      required: [report_id, ts, build, app_version, platform, payload_stored]
+      properties:
+        report_id: { type: string }
+        ts: { type: string, format: date-time }
+        build: { type: string }
+        app_version: { type: string }
+        platform: { type: string }
+        payload_stored: { type: boolean }
+    CrashGroupDetail:
+      type: object
+      required: [group, samples]
+      properties:
+        group: { $ref: '#/components/schemas/CrashGroup' }
+        samples: { type: array, items: { $ref: '#/components/schemas/CrashSample' } }
+    CrashPayload:
+      type: object
+      required: [report_id, payload]
+      properties:
+        report_id: { type: string }
+        payload: { type: object, additionalProperties: true }
+    FunnelInput:
+      type: object
+      required: [name, steps]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 64 }
+        steps: { type: array, minItems: 2, maxItems: 10, items: { type: string } }
+        window_seconds: { type: integer, minimum: 60, maximum: 604800, default: 86400 }
+    Funnel:
+      type: object
+      required: [id, name, steps, window_seconds, created_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        steps: { type: array, items: { type: string } }
+        window_seconds: { type: integer }
+        created_at: { type: string, format: date-time }
+    FunnelStep:
+      type: object
+      required: [name, players, conversion]
+      properties:
+        name: { type: string }
+        players: { type: integer, format: int64 }
+        conversion: { type: number, description: Share of step 1 (0–1) }
+    FunnelResults:
+      type: object
+      required: [funnel, steps]
+      properties:
+        funnel: { $ref: '#/components/schemas/Funnel' }
+        steps: { type: array, items: { $ref: '#/components/schemas/FunnelStep' } }
+    SchemaEntry:
+      type: object
+      required: [name, properties, core, status, first_seen, last_seen]
+      properties:
+        name: { type: string }
+        properties: { type: object, additionalProperties: { type: string } }
+        core: { type: boolean }
+        status: { type: string, enum: [active, blocked] }
+        first_seen: { type: string, format: date-time }
+        last_seen: { type: string, format: date-time }
+    SchemaList:
+      type: object
+      required: [events, custom_limit]
+      properties:
+        events: { type: array, items: { $ref: '#/components/schemas/SchemaEntry' } }
+        custom_limit: { type: integer }
+    EventStatusInput:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [active, blocked] }
+    RawEvent:
+      type: object
+      required: [event_id, name, ts, session_id, properties]
+      properties:
+        event_id: { type: string }
+        name: { type: string }
+        ts: { type: string, format: date-time }
+        session_id: { type: string }
+        app_version: { type: string }
+        platform: { type: string }
+        properties: { type: object, additionalProperties: { type: string } }
+    ExportDestinationInput:
+      type: object
+      required: [endpoint, bucket, access_key, secret_key]
+      properties:
+        endpoint: { type: string, description: 'S3-compatible endpoint, e.g. https://s3.eu-central-1.amazonaws.com' }
+        bucket: { type: string }
+        prefix: { type: string }
+        region: { type: string }
+        access_key: { type: string }
+        secret_key: { type: string, description: Write-only; stored encrypted }
+        enabled: { type: boolean, default: true }
+    ExportDestination:
+      type: object
+      required: [endpoint, bucket, prefix, region, access_key, enabled, updated_at]
+      properties:
+        endpoint: { type: string }
+        bucket: { type: string }
+        prefix: { type: string }
+        region: { type: string }
+        access_key: { type: string }
+        enabled: { type: boolean }
+        updated_at: { type: string, format: date-time }
+    ExportRangeInput:
+      type: object
+      required: [from, to]
+      properties:
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+    ExportRun:
+      type: object
+      required: [day, status, manual, events, bytes, started_at]
+      properties:
+        day: { type: string, format: date }
+        status: { type: string, enum: [running, done, failed] }
+        manual: { type: boolean }
+        events: { type: integer, format: int64 }
+        bytes: { type: integer, format: int64 }
+        object_key: { type: string }
+        error: { type: string }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+    LanternSettings:
+      type: object
+      required: [tier, raw_retention_days, summary_retention_days, crash_retention_days, events_this_month, event_limit, sampling_active, sampling_rate]
+      properties:
+        tier: { type: string, enum: [free, starter, pro] }
+        raw_retention_days: { type: integer }
+        summary_retention_days: { type: integer }
+        crash_retention_days: { type: integer }
+        events_this_month: { type: integer, format: int64 }
+        event_limit: { type: integer, format: int64, description: '-1 = unlimited (metered only)' }
+        sampling_active: { type: boolean }
+        sampling_rate: { type: number, description: Share of custom events kept now (1 = all) }

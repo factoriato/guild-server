@@ -1,0 +1,139 @@
+# Guild: the whole suite on one machine (TECH_SPEC §1, §2).
+# Start with ./guild up (creates .env with random secrets on first run).
+name: guild
+
+x-service-env: &service-env
+  GUILD_MODE: ${GUILD_MODE:-production}
+  GUILD_PUBLIC_URL: ${GUILD_PUBLIC_URL:-http://localhost:8700}
+  GUILD_POSTGRES_URL: postgres://guild:${GUILD_POSTGRES_PASSWORD:?run ./guild init}@postgres:5432/guild?sslmode=disable
+  GUILD_S3_ENDPOINT: http://objects:8333
+  GUILD_S3_REGION: us-east-1
+  GUILD_S3_ACCESS_KEY: ${GUILD_S3_ACCESS_KEY:?run ./guild init}
+  GUILD_S3_SECRET_KEY: ${GUILD_S3_SECRET_KEY:?run ./guild init}
+  GUILD_MASTER_KEY: ${GUILD_MASTER_KEY:?run ./guild init}
+  GUILD_INTERNAL_TOKEN: ${GUILD_INTERNAL_TOKEN:?run ./guild init}
+  GUILD_SMTP_URL: smtp://mailpit:1025
+  GUILD_SIGNUP: ${GUILD_SIGNUP:-invite}
+  GUILD_SETUP_TOKEN: ${GUILD_SETUP_TOKEN:-}
+  GUILD_ALLOWED_ORIGINS: ${GUILD_ALLOWED_ORIGINS:-}
+  LANTERN_DEFAULT_PRODUCTION_TIER: ${LANTERN_DEFAULT_PRODUCTION_TIER:-starter}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: guild
+      POSTGRES_USER: guild
+      POSTGRES_PASSWORD: ${GUILD_POSTGRES_PASSWORD:?run ./guild init}
+    volumes: [postgres:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U guild -d guild"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:26.8-alpine
+    environment:
+      CLICKHOUSE_DB: lantern
+      CLICKHOUSE_USER: lantern
+      CLICKHOUSE_PASSWORD: ${LANTERN_CLICKHOUSE_PASSWORD:?run ./guild init}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+      GUILD_S3_ACCESS_KEY: ${GUILD_S3_ACCESS_KEY}
+      GUILD_S3_SECRET_KEY: ${GUILD_S3_SECRET_KEY}
+    volumes:
+      - clickhouse:/var/lib/clickhouse
+      - ./clickhouse/storage.xml:/etc/clickhouse-server/config.d/storage.xml:ro
+      - ./clickhouse/small-host.xml:/etc/clickhouse-server/config.d/small-host.xml:ro
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8123/ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    depends_on:
+      objects: { condition: service_healthy }
+    restart: unless-stopped
+
+  objects:
+    image: chrislusf/seaweedfs:4.60
+    entrypoint: ["/bin/sh", "/etc/seaweedfs/start.sh"]
+    environment:
+      GUILD_S3_ACCESS_KEY: ${GUILD_S3_ACCESS_KEY:?run ./guild init}
+      GUILD_S3_SECRET_KEY: ${GUILD_S3_SECRET_KEY:?run ./guild init}
+    volumes:
+      - objects:/data
+      - ./seaweedfs/start.sh:/etc/seaweedfs/start.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8333/healthz || wget -q -S -O /dev/null http://127.0.0.1:8333/ 2>&1 | grep -q 'HTTP/'"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    ports: ["127.0.0.1:8025:8025"]
+    restart: unless-stopped
+
+  squire:
+    image: guild/squire:${GUILD_VERSION:-dev}
+    build: { context: ../.., target: squire }
+    environment:
+      <<: *service-env
+      SQUIRE_RELAY_PUBLIC_ADDR: ${SQUIRE_RELAY_PUBLIC_ADDR:-127.0.0.1:7777}
+    depends_on:
+      postgres: { condition: service_healthy }
+    restart: unless-stopped
+
+  lantern:
+    image: guild/lantern:${GUILD_VERSION:-dev}
+    build: { context: ../.., target: lantern }
+    environment:
+      <<: *service-env
+      LANTERN_CLICKHOUSE_URL: clickhouse://lantern:${LANTERN_CLICKHOUSE_PASSWORD}@clickhouse:9000/lantern
+      LANTERN_STORAGE_POLICY: tiered
+    depends_on:
+      postgres: { condition: service_healthy }
+      clickhouse: { condition: service_healthy }
+      objects: { condition: service_healthy }
+    restart: unless-stopped
+
+  crossroads:
+    image: guild/crossroads:${GUILD_VERSION:-dev}
+    build: { context: ../.., target: crossroads }
+    environment:
+      <<: *service-env
+      LANTERN_CLICKHOUSE_URL: clickhouse://lantern:${LANTERN_CLICKHOUSE_PASSWORD}@clickhouse:9000/lantern
+    depends_on:
+      postgres: { condition: service_healthy }
+      clickhouse: { condition: service_healthy }
+    restart: unless-stopped
+
+  relay:
+    image: guild/relay:${GUILD_VERSION:-dev}
+    build: { context: ../.., target: relay }
+    environment:
+      <<: *service-env
+      RELAY_REGION: ${RELAY_REGION:-local}
+      SQUIRE_INTERNAL_URL: http://squire:8080
+    ports: ["${RELAY_UDP_PORT:-7777}:7777/udp"]
+    restart: unless-stopped
+
+  console:
+    image: guild/console:${GUILD_VERSION:-dev}
+    build: { context: ../../apps/console }
+    ports: ["${GUILD_HTTP_BIND:-127.0.0.1}:${GUILD_HTTP_PORT:-8700}:8700"]
+    depends_on:
+      squire: { condition: service_healthy }
+      lantern: { condition: service_healthy }
+      crossroads: { condition: service_healthy }
+      relay: { condition: service_healthy }
+    restart: unless-stopped
+
+volumes:
+  postgres:
+  clickhouse:
+  objects:

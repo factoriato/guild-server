@@ -1,0 +1,8 @@
+package: apitypes
+generate:
+  models: true
+  std-http-server: true
+  strict-server: true
+output: apitypes.gen.go
+output-options:
+  skip-prune: true

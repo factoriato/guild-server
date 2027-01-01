@@ -1,0 +1,38 @@
+# Guild gateway. One origin for the console and the SDKs (ADR 0003).
+# Internal endpoints (/<service>/internal/...) are never routed.
+resolver 127.0.0.11 valid=10s ipv6=off;
+
+server {
+  listen 8700;
+  server_name _;
+  client_max_body_size 2m;
+
+  set $squire     http://${SQUIRE_UPSTREAM};
+  set $lantern    http://${LANTERN_UPSTREAM};
+  set $crossroads http://${CROSSROADS_UPSTREAM};
+  set $relay      http://${RELAY_UPSTREAM};
+
+  proxy_set_header Host $host;
+  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  proxy_set_header X-Forwarded-Proto $scheme;
+  proxy_http_version 1.1;
+
+  location = /gateway/healthz { default_type application/json; return 200 '{"status":"ok"}'; }
+
+  location ~ ^/(squire|lantern|crossroads|relay)/internal/ { return 404; }
+
+  location /squire/     { proxy_pass $squire; }
+  location /lantern/    { proxy_pass $lantern; }
+  location /crossroads/ { proxy_pass $crossroads; }
+  location /relay/      { proxy_pass $relay; }
+
+  location /assets/ {
+    root /usr/share/nginx/html;
+    add_header Cache-Control "public, max-age=31536000, immutable";
+  }
+  location / {
+    root /usr/share/nginx/html;
+    try_files $uri /index.html;
+    add_header Cache-Control "no-cache";
+  }
+}

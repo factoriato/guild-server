@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://factoriato.com/guild/schemas/lantern-event.json",
+  "title": "Lantern event",
+  "description": "One analytics event sent to POST /lantern/v1/events. Scope and player_id come from the access token, never from the event (TECH_SPEC §6.1). Limits: the serialized event ≤ 8 KB, ≤ 50 properties, each property value ≤ 1 KB.",
+  "type": "object",
+  "required": ["event_id", "name", "ts"],
+  "additionalProperties": false,
+  "properties": {
+    "event_id": { "type": "string", "format": "uuid", "description": "UUIDv7 from the SDK; used to drop duplicates" },
+    "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$" },
+    "ts": { "type": "string", "format": "date-time", "description": "Client time. More than 7 days old or 1 day ahead is replaced by the receive time." },
+    "session_id": { "type": "string", "maxLength": 64 },
+    "app_version": { "type": "string", "maxLength": 64 },
+    "build": { "type": "string", "maxLength": 64 },
+    "platform": { "type": "string", "maxLength": 64 },
+    "sdk": { "type": "string", "maxLength": 32, "examples": ["unity/0.1.0", "godot/0.1.0"] },
+    "consent": { "type": "boolean", "default": true, "description": "false: the event is dropped (only a counter is kept)" },
+    "experiment_id": { "type": "string", "maxLength": 64 },
+    "variant": { "type": "string", "maxLength": 64 },
+    "properties": {
+      "type": "object",
+      "maxProperties": 50,
+      "propertyNames": { "pattern": "^[a-z][a-z0-9_]{0,63}$" },
+      "additionalProperties": { "description": "Any JSON value; serialized ≤ 1 KB" }
+    }
+  },
+  "$defs": {
+    "coreEvents": {
+      "description": "Always kept, even over the event quota",
+      "enum": ["install", "session_start", "session_end", "purchase", "crash", "error", "experiment_exposure"]
+    }
+  }
+}

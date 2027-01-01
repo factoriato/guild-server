@@ -1,0 +1,92 @@
+openapi: 3.1.0
+info:
+  title: Guild shared components
+  version: 0.1.0
+  license:
+    name: AGPL-3.0-only
+    identifier: AGPL-3.0-only
+paths: {}
+components:
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              description: Stable snake_case code, for example `value_too_large`.
+            message:
+              type: string
+              description: Human-readable explanation.
+            details:
+              type: object
+              additionalProperties: true
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+    DependencyCheck:
+      type: object
+      required: [name, ok, latency_ms]
+      properties:
+        name:
+          type: string
+        ok:
+          type: boolean
+        latency_ms:
+          type: integer
+          format: int64
+        error:
+          type: string
+    Ready:
+      type: object
+      required: [ready, checks]
+      properties:
+        ready:
+          type: boolean
+        checks:
+          type: array
+          items:
+            $ref: '#/components/schemas/DependencyCheck'
+    Version:
+      type: object
+      required: [service, version, commit]
+      properties:
+        service:
+          type: string
+        version:
+          type: string
+        commit:
+          type: string
+  responses:
+    Health:
+      description: The process is serving.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Health'
+    Ready:
+      description: Every dependency answered.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Ready'
+    NotReady:
+      description: At least one dependency failed.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Ready'
+    Version:
+      description: Build information.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Version'

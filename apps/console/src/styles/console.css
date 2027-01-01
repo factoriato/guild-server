@@ -1,0 +1,22 @@
+/* Console additions on top of the mockup design system (mockup-base.css). */
+.overlay.open { display: flex; align-items: center; justify-content: center; }
+.overlay.side.open { justify-content: flex-end; align-items: stretch; }
+:focus-visible { outline: 2px solid var(--guild); outline-offset: 2px; }
+.btn:focus-visible, .toggle:focus-visible, a:focus-visible { outline: 2px solid var(--guild); outline-offset: 2px; }
+.btn[disabled], .toggle[disabled] { opacity: .5; cursor: not-allowed; }
+.toast-area { position: fixed; bottom: 20px; right: 20px; z-index: 60; display: flex; flex-direction: column; gap: 8px; }
+.toast { background: var(--text); color: #fff; padding: 10px 14px; border-radius: var(--radius); box-shadow: var(--shadow-lg); max-width: 420px; }
+.toast.err { background: var(--err); }
+.auth-wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; }
+.auth-card { width: min(420px, 100%); }
+.mono { font-family: var(--mono); }
+.spark { display: flex; align-items: flex-end; gap: 2px; height: 56px; }
+.spark > span { flex: 1; background: var(--accent); border-radius: 2px 2px 0 0; min-height: 2px; opacity: .85; }
+.err-text { color: var(--err); }
+.wrap-anywhere { overflow-wrap: anywhere; }
+.diff-add { color: var(--ok); }
+.diff-del { color: var(--err); text-decoration: line-through; }
+@media (max-width: 560px) { .drawer { width: 100vw; } .toast-area { left: 12px; right: 12px; } }
+/* Rows in lists and cards wrap instead of overflowing narrow columns. */
+.list .row, .card-head { flex-wrap: wrap; row-gap: 4px; min-width: 0; }
+.card, .grid > * { min-width: 0; }

@@ -1,0 +1,2427 @@
+openapi: 3.1.0
+info:
+  title: Squire API
+  version: 0.1.0
+  description: |
+    Squire: the game backend (accounts, orgs, games, players, storage, Remote Config, Leaderboards, Co-op Sessions).
+
+    - Console API: `/squire/api/…`, session cookie `guild_session`; every mutation needs the `X-Guild-CSRF` header equal to the `guild_csrf` cookie.
+    - Game API: `/squire/v1/…`, public key in `X-Guild-Key` (identifies game and environment, never identity) or a server key as `Authorization: Bearer sk_…`.
+    - Resources in another organization, game or environment answer `404 not_found`.
+  license:
+    name: AGPL-3.0-only
+    identifier: AGPL-3.0-only
+servers:
+  - url: http://localhost:8700
+    description: Local Compose gateway
+tags:
+  - name: health
+  - name: account
+  - name: orgs
+  - name: games
+  - name: keys
+  - name: audit
+  - name: game-client
+  - name: players
+  - name: storage
+  - name: config
+  - name: leaderboards
+  - name: modules
+  - name: coop
+  - name: internal
+security:
+  - session: []
+paths:
+  /squire/healthz:
+    get:
+      operationId: getHealth
+      tags: [health]
+      summary: Liveness
+      security: []
+      responses:
+        '200':
+          $ref: 'components.yaml#/components/responses/Health'
+  /squire/readyz:
+    get:
+      operationId: getReady
+      tags: [health]
+      summary: Readiness, checking every dependency now
+      security: []
+      responses:
+        '200':
+          $ref: 'components.yaml#/components/responses/Ready'
+        '503':
+          $ref: 'components.yaml#/components/responses/NotReady'
+  /squire/version:
+    get:
+      operationId: getVersion
+      tags: [health]
+      summary: Build version
+      security: []
+      responses:
+        '200':
+          $ref: 'components.yaml#/components/responses/Version'
+
+  # --- account ---
+  /squire/api/setup:
+    get:
+      operationId: getSetup
+      tags: [account]
+      summary: Whether first-run setup is still needed
+      security: []
+      responses:
+        '200':
+          description: Setup state
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SetupStatus' }
+    post:
+      operationId: runSetup
+      tags: [account]
+      summary: Create the owner account and first organization (only while no user exists)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SetupRequest' }
+      responses:
+        '201':
+          description: Signed in as the new owner
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/auth/signup:
+    post:
+      operationId: signUp
+      tags: [account]
+      summary: Create an account (with an invite, or when open sign-up is enabled)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SignUpRequest' }
+      responses:
+        '201':
+          description: Signed in
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/auth/signin:
+    post:
+      operationId: signIn
+      tags: [account]
+      summary: Sign in with email and password
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SignInRequest' }
+      responses:
+        '200':
+          description: Signed in
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/auth/signout:
+    post:
+      operationId: signOut
+      tags: [account]
+      summary: End this session
+      responses:
+        '204': { description: Signed out }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/me:
+    get:
+      operationId: getMe
+      tags: [account]
+      summary: The signed-in user and their organizations
+      responses:
+        '200':
+          description: Current user
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/invites/{token}:
+    parameters:
+      - { name: token, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: previewInvite
+      tags: [account]
+      summary: What an invite link is for
+      security: []
+      responses:
+        '200':
+          description: Invite
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvitePreview' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/invites/{token}/accept:
+    parameters:
+      - { name: token, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: acceptInvite
+      tags: [account]
+      summary: Join the organization as the signed-in user (the email must match)
+      responses:
+        '200':
+          description: Joined
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        default: { $ref: '#/components/responses/Error' }
+
+  # --- orgs ---
+  /squire/api/orgs:
+    get:
+      operationId: listOrgs
+      tags: [orgs]
+      summary: Organizations the user belongs to
+      responses:
+        '200':
+          description: Organizations
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/OrgSummary' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      operationId: createOrg
+      tags: [orgs]
+      summary: Create an organization; the caller becomes its Owner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OrgInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrgSummary' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+    get:
+      operationId: getOrg
+      tags: [orgs]
+      summary: One organization
+      responses:
+        '200':
+          description: Organization
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Org' }
+        default: { $ref: '#/components/responses/Error' }
+    patch:
+      operationId: updateOrg
+      tags: [orgs]
+      summary: Rename (Owner, Admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OrgInput' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Org' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}/permissions:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+    get:
+      operationId: getPermissions
+      tags: [orgs]
+      summary: What the caller's role may do, per environment kind
+      responses:
+        '200':
+          description: Permissions
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Permissions' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}/members:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+    get:
+      operationId: listMembers
+      tags: [orgs]
+      summary: Members and their roles
+      responses:
+        '200':
+          description: Members
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Member' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}/members/{user}:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - { name: user, in: path, required: true, schema: { type: string } }
+    patch:
+      operationId: updateMember
+      tags: [orgs]
+      summary: Change a member's role (Owner, Admin; not the Owner)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { $ref: '#/components/schemas/AssignableRole' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Member' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: removeMember
+      tags: [orgs]
+      summary: Remove a member (Owner, Admin; not the Owner)
+      responses:
+        '204': { description: Removed }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}/invites:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+    get:
+      operationId: listInvites
+      tags: [orgs]
+      summary: Pending invites
+      responses:
+        '200':
+          description: Invites
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Invite' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      operationId: createInvite
+      tags: [orgs]
+      summary: Invite someone by email (Owner, Admin). Valid 7 days.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, role]
+              properties:
+                email: { type: string, format: email, maxLength: 254 }
+                role: { $ref: '#/components/schemas/AssignableRole' }
+      responses:
+        '201':
+          description: Created. `link` is shown once; the email goes to the configured mailbox.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreatedInvite' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}/invites/{invite}:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - { name: invite, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: revokeInvite
+      tags: [orgs]
+      summary: Revoke a pending invite
+      responses:
+        '204': { description: Revoked }
+        default: { $ref: '#/components/responses/Error' }
+
+  # --- games ---
+  /squire/api/orgs/{org}/games:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+    get:
+      operationId: listGames
+      tags: [games]
+      summary: Games in the organization
+      responses:
+        '200':
+          description: Games
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Game' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      operationId: createGame
+      tags: [games]
+      summary: Create a game with Development and Production environments and a public key for each (Owner, Admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 64 }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Game' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}/games/{game}:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+    get:
+      operationId: getGame
+      tags: [games]
+      summary: One game with its environments
+      responses:
+        '200':
+          description: Game
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Game' }
+        default: { $ref: '#/components/responses/Error' }
+    patch:
+      operationId: updateGame
+      tags: [games]
+      summary: Rename, or set the anonymous-player purge (Owner, Admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GameUpdate' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Game' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: deleteGame
+      tags: [games]
+      summary: Delete a game and all its data (Owner, Admin). Type the game's name to confirm.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm_name]
+              properties:
+                confirm_name: { type: string }
+      responses:
+        '204': { description: Deleted }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}/games/{game}/envs/{env}:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+    patch:
+      operationId: updateEnvironment
+      tags: [games]
+      summary: Set the Lantern retention tier (Owner, Admin). Development is always Free.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lantern_tier]
+              properties:
+                lantern_tier: { $ref: '#/components/schemas/LanternTier' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Environment' }
+        default: { $ref: '#/components/responses/Error' }
+
+  # --- keys ---
+  /squire/api/orgs/{org}/games/{game}/envs/{env}/keys:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+    get:
+      operationId: listKeys
+      tags: [keys]
+      summary: Active API keys in the environment
+      responses:
+        '200':
+          description: Keys
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ApiKey' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      operationId: createKey
+      tags: [keys]
+      summary: Create a public client key or a server key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, name]
+              properties:
+                kind: { $ref: '#/components/schemas/KeyKind' }
+                name: { type: string, minLength: 1, maxLength: 64 }
+      responses:
+        '201':
+          description: Created. For server keys, `secret` is shown only in this response.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreatedApiKey' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}/games/{game}/envs/{env}/keys/{key}:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+      - { name: key, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: revokeKey
+      tags: [keys]
+      summary: Revoke a key immediately
+      responses:
+        '204': { description: Revoked }
+        default: { $ref: '#/components/responses/Error' }
+
+  # --- usage, health, audit ---
+  /squire/api/orgs/{org}/games/{game}/envs/{env}/usage:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+    get:
+      operationId: getUsage
+      tags: [games]
+      summary: Metered usage per day, and the org's monthly limits
+      parameters:
+        - { name: days, in: query, schema: { type: integer, minimum: 1, maximum: 395, default: 30 } }
+      responses:
+        '200':
+          description: Usage
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Usage' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}/games/{game}/envs/{env}/health:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+    get:
+      operationId: getEnvHealth
+      tags: [games]
+      summary: Observed health of the platform and this environment's components
+      responses:
+        '200':
+          description: Components
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ComponentHealth' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}/audit:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+    get:
+      operationId: listAudit
+      tags: [audit]
+      summary: Audit log, newest first (kept 1 year)
+      parameters:
+        - { name: game, in: query, schema: { type: string } }
+        - { name: before, in: query, description: Cursor, the smallest id of the previous page, schema: { type: integer, format: int64 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        '200':
+          description: Entries
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuditPage' }
+        default: { $ref: '#/components/responses/Error' }
+
+  # --- game client ---
+  /squire/v1/ping:
+    get:
+      operationId: ping
+      tags: [game-client]
+      summary: Check a key; returns the scope it belongs to
+      security:
+        - publicKey: []
+        - serverKey: []
+      responses:
+        '200':
+          description: The key is valid
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Ping' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /squire/.well-known/jwks.json:
+    get:
+      operationId: getJwks
+      tags: [game-client]
+      summary: "Public keys for verifying player and relay tokens"
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Jwks' }
+        default: { $ref: '#/components/responses/Error' }
+
+  # --- player auth ---
+  /squire/v1/auth/anonymous:
+    post:
+      operationId: signInAnonymously
+      tags: [game-client]
+      summary: "Create an anonymous player"
+      security: [{ publicKey: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ClientInfo' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tokens' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/v1/auth/device:
+    post:
+      operationId: signInWithDevice
+      tags: [game-client]
+      summary: "Sign in or create the player bound to a device ID"
+      security: [{ publicKey: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeviceSignIn' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tokens' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/v1/auth/refresh:
+    post:
+      operationId: refreshToken
+      tags: [game-client]
+      summary: "Rotate a refresh token; reusing an old one revokes the whole family"
+      security: [{ publicKey: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefreshRequest' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tokens' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/v1/auth/signout:
+    post:
+      operationId: signOutPlayer
+      tags: [game-client]
+      summary: "Revoke this refresh token family"
+      security: [{ publicKey: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefreshRequest' }
+      responses:
+        '204': { description: Done }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/v1/auth/link:
+    post:
+      operationId: linkCustomId
+      tags: [game-client]
+      summary: "Link a custom ID (unique per environment) to the signed-in player"
+      security: [{ publicKey: [], playerToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LinkRequest' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Player' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/v1/server/auth/custom:
+    post:
+      operationId: signInWithCustomId
+      tags: [game-client]
+      summary: "Sign in or create a player by custom ID (server key: the game server vouches for the ID)"
+      security: [{ serverKey: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CustomSignIn' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tokens' }
+        default: { $ref: '#/components/responses/Error' }
+
+  # --- profile and storage ---
+  /squire/v1/players/me:
+    get:
+      operationId: getMyPlayer
+      tags: [game-client]
+      summary: "The signed-in player's profile"
+      security: [{ publicKey: [], playerToken: [] }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Player' }
+        default: { $ref: '#/components/responses/Error' }
+    patch:
+      operationId: updateMyPlayer
+      tags: [game-client]
+      summary: "Update display name, avatar or profile data (counts toward the 1 MB per player)"
+      security: [{ publicKey: [], playerToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProfileUpdate' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Player' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: deleteMyPlayer
+      tags: [game-client]
+      summary: "Delete this player everywhere (Postgres now, analytics within 30 days)"
+      security: [{ publicKey: [], playerToken: [] }]
+      responses:
+        '204': { description: Done }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/v1/players/me/storage:
+    get:
+      operationId: listMyStorage
+      tags: [game-client]
+      summary: "Keys in the player's storage"
+      security: [{ publicKey: [], playerToken: [] }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/StorageMeta' } }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/v1/players/me/storage/{key}:
+    parameters:
+      - { name: key, in: path, required: true, schema: { type: string, pattern: '^[a-z0-9_.-]{1,128}$' } }
+    get:
+      operationId: getMyStorage
+      tags: [game-client]
+      summary: "Read one key"
+      security: [{ publicKey: [], playerToken: [] }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StorageItem' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      operationId: putMyStorage
+      tags: [game-client]
+      summary: "Write one key (≤ 256 KB; player total ≤ 1 MB)"
+      security: [{ publicKey: [], playerToken: [] }]
+      parameters:
+        - { name: If-Match, in: header, description: 'Expected version; a mismatch returns 409 version_conflict', schema: { type: string } }
+        - { name: If-None-Match, in: header, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StorageWrite' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StorageItem' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: deleteMyStorage
+      tags: [game-client]
+      summary: "Delete one key"
+      security: [{ publicKey: [], playerToken: [] }]
+      parameters:
+        - { name: If-Match, in: header, description: 'Expected version; a mismatch returns 409 version_conflict', schema: { type: string } }
+      responses:
+        '204': { description: Done }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/v1/global/{key}:
+    parameters:
+      - { name: key, in: path, required: true, schema: { type: string, pattern: '^[a-z0-9_.-]{1,128}$' } }
+    get:
+      operationId: getGlobal
+      tags: [game-client]
+      summary: "Read global storage (read-only to game clients)"
+      security: [{ publicKey: [] }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StorageItem' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/v1/server/global/{key}:
+    parameters:
+      - { name: key, in: path, required: true, schema: { type: string, pattern: '^[a-z0-9_.-]{1,128}$' } }
+    put:
+      operationId: putGlobalServer
+      tags: [game-client]
+      summary: "Write global storage (server key)"
+      security: [{ serverKey: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StorageWrite' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StorageItem' }
+        default: { $ref: '#/components/responses/Error' }
+
+  # --- remote config ---
+  /squire/v1/config:
+    get:
+      operationId: getClientConfig
+      tags: [game-client]
+      summary: "Live config and running experiments. ETag + Cache-Control; If-None-Match returns 304"
+      security: [{ publicKey: [] }]
+      parameters:
+        - { name: If-None-Match, in: header, schema: { type: string } }
+      responses:
+        '304': { description: Not modified }
+        '200':
+          description: OK
+          headers:
+            ETag: { schema: { type: string } }
+            Cache-Control: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClientConfig' }
+        default: { $ref: '#/components/responses/Error' }
+
+  # --- leaderboards ---
+  /squire/v1/leaderboards/{board}/scores:
+    parameters:
+      - { name: board, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: submitScore
+      tags: [game-client]
+      summary: "Submit a score for the signed-in player"
+      security: [{ publicKey: [], playerToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ScoreSubmit' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SubmitResult' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/v1/server/leaderboards/{board}/scores:
+    parameters:
+      - { name: board, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: submitScoreServer
+      tags: [game-client]
+      summary: "Submit a validated score for a player (server key; required for server_only boards)"
+      security: [{ serverKey: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ServerScoreSubmit' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SubmitResult' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/v1/leaderboards/{board}/top:
+    parameters:
+      - { name: board, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getTopScores
+      tags: [game-client]
+      summary: "Top scores of the current period"
+      security: [{ publicKey: [], playerToken: [] }]
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 10 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ScorePage' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/v1/leaderboards/{board}/around:
+    parameters:
+      - { name: board, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getScoresAround
+      tags: [game-client]
+      summary: "Scores around the signed-in player"
+      security: [{ publicKey: [], playerToken: [] }]
+      parameters:
+        - { name: radius, in: query, schema: { type: integer, minimum: 1, maximum: 25, default: 5 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ScorePage' }
+        default: { $ref: '#/components/responses/Error' }
+
+  # --- co-op sessions ---
+  /squire/v1/coop/lobbies:
+    post:
+      operationId: createLobby
+      tags: [game-client]
+      summary: "Create a lobby; the caller is the host (slot 0)"
+      security: [{ publicKey: [], playerToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LobbyCreate' }
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Lobby' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/v1/coop/join:
+    post:
+      operationId: joinLobby
+      tags: [game-client]
+      summary: "Join by 6-character code"
+      security: [{ publicKey: [], playerToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/JoinRequest' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Lobby' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/v1/coop/lobbies/{lobby}:
+    parameters:
+      - { name: lobby, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getLobby
+      tags: [game-client]
+      summary: "Lobby state; includes a relay allocation for members once started"
+      security: [{ publicKey: [], playerToken: [] }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Lobby' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/v1/coop/lobbies/{lobby}/leave:
+    parameters:
+      - { name: lobby, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: leaveLobby
+      tags: [game-client]
+      summary: "Leave; if the host leaves, the longest-joined member becomes host"
+      security: [{ publicKey: [], playerToken: [] }]
+      responses:
+        '204': { description: Done }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/v1/coop/lobbies/{lobby}/start:
+    parameters:
+      - { name: lobby, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: startLobby
+      tags: [game-client]
+      summary: "Host starts the session; members get relay allocations"
+      security: [{ publicKey: [], playerToken: [] }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Lobby' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/v1/coop/lobbies/{lobby}/kick:
+    parameters:
+      - { name: lobby, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: kickFromLobby
+      tags: [game-client]
+      summary: "Host removes a member"
+      security: [{ publicKey: [], playerToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/KickRequest' }
+      responses:
+        '204': { description: Done }
+        default: { $ref: '#/components/responses/Error' }
+
+  # --- relay (internal network only; never routed by the gateway) ---
+  /squire/internal/relay/report:
+    post:
+      operationId: relayReport
+      tags: [internal]
+      summary: "Per-member stats from the relay every 10 s"
+      security: [{ internalToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RelayReport' }
+      responses:
+        '204': { description: Done }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/internal/relay/event:
+    post:
+      operationId: relayEvent
+      tags: [internal]
+      summary: "Host changes and departures observed by the relay"
+      security: [{ internalToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RelayEvent' }
+      responses:
+        '204': { description: Done }
+        default: { $ref: '#/components/responses/Error' }
+
+  # --- console: players ---
+  /squire/api/orgs/{org}/games/{game}/envs/{env}/players:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+    get:
+      operationId: listPlayers
+      tags: [players]
+      summary: "Search players (ID, custom ID or display name)"
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: before, in: query, schema: { type: string, format: date-time } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlayerPage' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}/games/{game}/envs/{env}/players/{player}:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+      - { name: player, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getPlayer
+      tags: [players]
+      summary: "One player with storage keys"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlayerDetail' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: deletePlayer
+      tags: [players]
+      summary: "Delete a player from every store (type the player ID to confirm)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConfirmPlayer' }
+      responses:
+        '204': { description: Done }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}/games/{game}/envs/{env}/players/{player}/ban:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+      - { name: player, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: banPlayer
+      tags: [players]
+      summary: "Ban: revokes sessions; calls return 403 player_banned"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BanRequest' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Player' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}/games/{game}/envs/{env}/players/{player}/unban:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+      - { name: player, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: unbanPlayer
+      tags: [players]
+      summary: "Lift a ban"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Player' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}/games/{game}/envs/{env}/players/{player}/reset:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+      - { name: player, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: resetPlayer
+      tags: [players]
+      summary: "Delete profile and storage, keep the ID (type the player ID to confirm)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConfirmPlayer' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Player' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}/games/{game}/envs/{env}/players/{player}/export:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+      - { name: player, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: exportPlayer
+      tags: [players]
+      summary: "Everything stored for a player (not for Viewers)"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PlayerExport' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}/games/{game}/envs/{env}/players/{player}/storage/{key}:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+      - { name: player, in: path, required: true, schema: { type: string } }
+      - { name: key, in: path, required: true, schema: { type: string, pattern: '^[a-z0-9_.-]{1,128}$' } }
+    get:
+      operationId: getPlayerStorage
+      tags: [players]
+      summary: "Read one of a player's keys"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StorageItem' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}/games/{game}/envs/{env}/global:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+    get:
+      operationId: listGlobal
+      tags: [storage]
+      summary: "Global storage keys"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/StorageMeta' } }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}/games/{game}/envs/{env}/global/{key}:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+      - { name: key, in: path, required: true, schema: { type: string, pattern: '^[a-z0-9_.-]{1,128}$' } }
+    get:
+      operationId: getGlobalConsole
+      tags: [storage]
+      summary: "Read a global key"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StorageItem' }
+        default: { $ref: '#/components/responses/Error' }
+    put:
+      operationId: putGlobalConsole
+      tags: [storage]
+      summary: "Write a global key"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StorageWrite' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StorageItem' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: deleteGlobalConsole
+      tags: [storage]
+      summary: "Delete a global key"
+      responses:
+        '204': { description: Done }
+        default: { $ref: '#/components/responses/Error' }
+
+  # --- console: remote config ---
+  /squire/api/orgs/{org}/games/{game}/envs/{env}/config:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+    get:
+      operationId: getConfigState
+      tags: [config]
+      summary: "Live version and the pending draft"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConfigState' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}/games/{game}/envs/{env}/config/draft/keys/{key}:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+      - { name: key, in: path, required: true, schema: { type: string, pattern: '^[a-z0-9_.-]{1,128}$' } }
+    put:
+      operationId: setDraftKey
+      tags: [config]
+      summary: "Add or change a key in the draft"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConfigEntryInput' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConfigState' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: removeDraftKey
+      tags: [config]
+      summary: "Remove a key in the draft"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConfigState' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}/games/{game}/envs/{env}/config/draft/discard:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+    post:
+      operationId: discardDraft
+      tags: [config]
+      summary: "Throw the draft away"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConfigState' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}/games/{game}/envs/{env}/config/draft/rebase:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+    post:
+      operationId: rebaseDraft
+      tags: [config]
+      summary: "Move a stale draft onto the live version, keeping its changes"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConfigState' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}/games/{game}/envs/{env}/config/diff:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+    get:
+      operationId: diffConfig
+      tags: [config]
+      summary: "Differences between versions ('draft' for the draft)"
+      parameters:
+        - { name: from, in: query, required: true, schema: { type: string } }
+        - { name: to, in: query, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConfigDiff' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}/games/{game}/envs/{env}/config/publish:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+    post:
+      operationId: publishConfig
+      tags: [config]
+      summary: "Publish the draft as a new version"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PublishRequest' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConfigState' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}/games/{game}/envs/{env}/config/versions:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+    get:
+      operationId: listConfigVersions
+      tags: [config]
+      summary: "Version history, newest first"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/ConfigVersionSummary' } }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}/games/{game}/envs/{env}/config/versions/{version}:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+      - { name: version, in: path, required: true, schema: { type: integer } }
+    get:
+      operationId: getConfigVersion
+      tags: [config]
+      summary: "One version"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConfigVersion' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}/games/{game}/envs/{env}/config/rollback:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+    post:
+      operationId: rollbackConfig
+      tags: [config]
+      summary: "Publish an old version again as a new version"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RollbackRequest' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConfigState' }
+        default: { $ref: '#/components/responses/Error' }
+
+  # --- console: leaderboards ---
+  /squire/api/orgs/{org}/games/{game}/envs/{env}/leaderboards:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+    get:
+      operationId: listLeaderboards
+      tags: [leaderboards]
+      summary: "Leaderboards"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Leaderboard' } }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      operationId: createLeaderboard
+      tags: [leaderboards]
+      summary: "Create a leaderboard"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LeaderboardCreate' }
+      responses:
+        '201':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Leaderboard' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}/games/{game}/envs/{env}/leaderboards/{board}:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+      - { name: board, in: path, required: true, schema: { type: string } }
+    patch:
+      operationId: updateLeaderboard
+      tags: [leaderboards]
+      summary: "Change name or validation"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LeaderboardUpdate' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Leaderboard' }
+        default: { $ref: '#/components/responses/Error' }
+    delete:
+      operationId: deleteLeaderboard
+      tags: [leaderboards]
+      summary: "Delete a leaderboard and its scores (type its ID to confirm)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConfirmId' }
+      responses:
+        '204': { description: Done }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}/games/{game}/envs/{env}/leaderboards/{board}/entries:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+      - { name: board, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listLeaderboardEntries
+      tags: [leaderboards]
+      summary: "Entries of a period (default: current)"
+      parameters:
+        - { name: period, in: query, schema: { type: string } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ScorePage' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}/games/{game}/envs/{env}/leaderboards/{board}/entries/{player}:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+      - { name: board, in: path, required: true, schema: { type: string } }
+      - { name: player, in: path, required: true, schema: { type: string } }
+    delete:
+      operationId: removeLeaderboardEntry
+      tags: [leaderboards]
+      summary: "Remove a player's score from the current period"
+      responses:
+        '204': { description: Done }
+        default: { $ref: '#/components/responses/Error' }
+
+  # --- console: modules ---
+  /squire/api/orgs/{org}/games/{game}/modules:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+    get:
+      operationId: listModules
+      tags: [modules]
+      summary: "Built-in modules and whether they're on for this game"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Module' } }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}/games/{game}/modules/{module}:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - { name: module, in: path, required: true, schema: { type: string, enum: [leaderboards, coop_sessions] } }
+    put:
+      operationId: setModule
+      tags: [modules]
+      summary: "Switch a built-in module on or off (Owner, Admin)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ModuleUpdate' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Module' }
+        default: { $ref: '#/components/responses/Error' }
+
+  # --- console: co-op sessions ---
+  /squire/api/orgs/{org}/games/{game}/envs/{env}/coop/summary:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+    get:
+      operationId: getCoopSummary
+      tags: [coop]
+      summary: "Live players and sessions, RTT, loss, direct vs relayed (last 10 minutes)"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CoopSummary' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}/games/{game}/envs/{env}/coop/lobbies:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+    get:
+      operationId: listCoopLobbies
+      tags: [coop]
+      summary: "Lobbies, newest first"
+      parameters:
+        - { name: state, in: query, schema: { type: string, enum: [open, in_game, closed] } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/LobbyRow' } }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}/games/{game}/envs/{env}/coop/lobbies/{lobby}:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+      - { name: lobby, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getCoopLobby
+      tags: [coop]
+      summary: "Session drill-down with per-player telemetry"
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LobbyDetail' }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}/games/{game}/envs/{env}/coop/lobbies/{lobby}/kick:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+      - { name: lobby, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: kickCoopMember
+      tags: [coop]
+      summary: "Kick a player from a session"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/KickRequest' }
+      responses:
+        '204': { description: Done }
+        default: { $ref: '#/components/responses/Error' }
+  /squire/api/orgs/{org}/games/{game}/envs/{env}/coop/lobbies/{lobby}/end:
+    parameters:
+      - $ref: '#/components/parameters/OrgParam'
+      - $ref: '#/components/parameters/GameParam'
+      - $ref: '#/components/parameters/EnvParam'
+      - { name: lobby, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: endCoopSession
+      tags: [coop]
+      summary: "End a session for everyone (type the join code to confirm)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConfirmId' }
+      responses:
+        '204': { description: Done }
+        default: { $ref: '#/components/responses/Error' }
+
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: guild_session
+    publicKey:
+      type: apiKey
+      in: header
+      name: X-Guild-Key
+    serverKey:
+      type: http
+      scheme: bearer
+      description: 'Server key: Authorization: Bearer sk_…'
+    playerToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Player access token (EdDSA JWT, 15 minutes), with the public key in X-Guild-Key
+    internalToken:
+      type: apiKey
+      in: header
+      name: X-Guild-Internal
+  parameters:
+    OrgParam: { name: org, in: path, required: true, schema: { type: string } }
+    GameParam: { name: game, in: path, required: true, schema: { type: string } }
+    EnvParam: { name: env, in: path, required: true, schema: { type: string } }
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: 'components.yaml#/components/schemas/Error' }
+  schemas:
+    Role:
+      type: string
+      enum: [owner, admin, developer, viewer]
+    AssignableRole:
+      type: string
+      enum: [admin, developer, viewer]
+    EnvKind:
+      type: string
+      enum: [development, production]
+    LanternTier:
+      type: string
+      enum: [free, starter, pro]
+    KeyKind:
+      type: string
+      enum: [public, server]
+    HealthStatus:
+      type: string
+      enum: [unknown, healthy, degraded, down]
+    SetupStatus:
+      type: object
+      required: [needed, token_required]
+      properties:
+        needed: { type: boolean }
+        token_required:
+          type: boolean
+          description: A setup token from the server log is needed (production mode).
+    SetupRequest:
+      type: object
+      required: [email, password, name, org_name]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, minLength: 10, maxLength: 256 }
+        name: { type: string, minLength: 1, maxLength: 64 }
+        org_name: { type: string, minLength: 1, maxLength: 64 }
+        setup_token: { type: string }
+    SignUpRequest:
+      type: object
+      required: [email, password, name]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, minLength: 10, maxLength: 256 }
+        name: { type: string, minLength: 1, maxLength: 64 }
+        invite_token: { type: string }
+    SignInRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, maxLength: 254 }
+        password: { type: string, maxLength: 256 }
+    User:
+      type: object
+      required: [id, email, name]
+      properties:
+        id: { type: string }
+        email: { type: string }
+        name: { type: string }
+    OrgSummary:
+      type: object
+      required: [id, name, role]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+    Me:
+      type: object
+      required: [user, orgs]
+      properties:
+        user: { $ref: '#/components/schemas/User' }
+        orgs:
+          type: array
+          items: { $ref: '#/components/schemas/OrgSummary' }
+    OrgInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 64 }
+    Org:
+      type: object
+      required: [id, name, role, created_at, plan]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+        created_at: { type: string, format: date-time }
+        plan:
+          type: string
+          enum: [self_hosted]
+          description: v1 has no billing; every org is on the self-hosted plan.
+    Permissions:
+      type: object
+      required: [role, actions]
+      properties:
+        role: { $ref: '#/components/schemas/Role' }
+        actions:
+          type: array
+          items: { $ref: '#/components/schemas/PermissionRow' }
+    PermissionRow:
+      type: object
+      required: [action, development, production]
+      properties:
+        action: { type: string }
+        development: { type: boolean }
+        production: { type: boolean }
+    Member:
+      type: object
+      required: [user_id, email, name, role, joined_at]
+      properties:
+        user_id: { type: string }
+        email: { type: string }
+        name: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+        joined_at: { type: string, format: date-time }
+        last_active_at: { type: string, format: date-time }
+    InvitePreview:
+      type: object
+      required: [org_name, email, role, expires_at, status]
+      properties:
+        org_name: { type: string }
+        email: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+        expires_at: { type: string, format: date-time }
+        status:
+          type: string
+          enum: [pending, accepted, revoked, expired]
+    Invite:
+      type: object
+      required: [id, email, role, invited_by, created_at, expires_at]
+      properties:
+        id: { type: string }
+        email: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+        invited_by: { type: string, description: Name of the member who invited }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+    CreatedInvite:
+      allOf:
+        - $ref: '#/components/schemas/Invite'
+        - type: object
+          required: [link]
+          properties:
+            link: { type: string, description: Invite link, shown once }
+    Environment:
+      type: object
+      required: [id, kind, lantern_tier, created_at]
+      properties:
+        id: { type: string }
+        kind: { $ref: '#/components/schemas/EnvKind' }
+        lantern_tier: { $ref: '#/components/schemas/LanternTier' }
+        created_at: { type: string, format: date-time }
+    Game:
+      type: object
+      required: [id, name, project_id, created_at, environments]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        project_id: { type: string, description: 'Human project ID, e.g. sc-7c2e91' }
+        anon_purge_days:
+          type: integer
+          description: Delete anonymous players inactive this many days. Absent = off.
+        created_at: { type: string, format: date-time }
+        environments:
+          type: array
+          items: { $ref: '#/components/schemas/Environment' }
+    GameUpdate:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 64 }
+        anon_purge_days:
+          type: integer
+          minimum: 0
+          maximum: 3650
+          description: 0 turns the purge off; otherwise at least 30.
+    ApiKey:
+      type: object
+      required: [id, kind, name, display, created_at]
+      properties:
+        id: { type: string }
+        kind: { $ref: '#/components/schemas/KeyKind' }
+        name: { type: string }
+        display: { type: string, description: 'Public keys in full; server keys masked (sk_live_…aTz0)' }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time }
+    CreatedApiKey:
+      allOf:
+        - $ref: '#/components/schemas/ApiKey'
+        - type: object
+          properties:
+            secret: { type: string, description: The full server key, shown only once }
+    UsageDay:
+      type: object
+      required: [day, metric, value]
+      properties:
+        day: { type: string, format: date }
+        metric: { type: string }
+        value: { type: integer, format: int64 }
+    Usage:
+      type: object
+      required: [days, limits]
+      properties:
+        days:
+          type: array
+          items: { $ref: '#/components/schemas/UsageDay' }
+        limits:
+          type: array
+          items: { $ref: '#/components/schemas/UsageLimit' }
+    UsageLimit:
+      type: object
+      required: [metric, used_this_month, limit]
+      properties:
+        metric: { type: string }
+        used_this_month: { type: integer, format: int64 }
+        limit: { type: integer, format: int64, description: '-1 = unlimited (metered only)' }
+    ComponentHealth:
+      type: object
+      required: [component, status]
+      properties:
+        component: { type: string }
+        status: { $ref: '#/components/schemas/HealthStatus' }
+        checked_at: { type: string, format: date-time, description: Absent when never probed }
+        latency_ms: { type: integer }
+        error: { type: string }
+    AuditEntry:
+      type: object
+      required: [id, at, actor_type, actor_id, actor_name, action, target]
+      properties:
+        id: { type: integer, format: int64 }
+        at: { type: string, format: date-time }
+        game_id: { type: string }
+        env_id: { type: string }
+        actor_type: { type: string, enum: [user, key, system] }
+        actor_id: { type: string }
+        actor_name: { type: string }
+        action: { type: string }
+        target: { type: string }
+        before: {}
+        after: {}
+    AuditPage:
+      type: object
+      required: [entries]
+      properties:
+        entries:
+          type: array
+          items: { $ref: '#/components/schemas/AuditEntry' }
+        next_before: { type: integer, format: int64 }
+    Ping:
+      type: object
+      required: [org_id, game_id, env_id, env_kind, key_kind]
+      properties:
+        org_id: { type: string }
+        game_id: { type: string }
+        env_id: { type: string }
+        env_kind: { $ref: '#/components/schemas/EnvKind' }
+        key_kind: { $ref: '#/components/schemas/KeyKind' }
+    Jwks:
+      type: object
+      required: [keys]
+      properties:
+        keys:
+          type: array
+          items:
+            type: object
+            required: [kty, crv, kid, x]
+            properties:
+              kty: { type: string }
+              crv: { type: string }
+              kid: { type: string }
+              x: { type: string }
+              use: { type: string }
+              alg: { type: string }
+    ClientInfo:
+      type: object
+      properties:
+        platform: { type: string, maxLength: 32 }
+        app_version: { type: string, maxLength: 32 }
+    DeviceSignIn:
+      type: object
+      required: [device_id]
+      properties:
+        device_id: { type: string, minLength: 8, maxLength: 128 }
+        platform: { type: string, maxLength: 32 }
+        app_version: { type: string, maxLength: 32 }
+    CustomSignIn:
+      type: object
+      required: [custom_id]
+      properties:
+        custom_id: { type: string, minLength: 1, maxLength: 128 }
+        platform: { type: string, maxLength: 32 }
+        app_version: { type: string, maxLength: 32 }
+    RefreshRequest:
+      type: object
+      required: [refresh_token]
+      properties:
+        refresh_token: { type: string }
+    LinkRequest:
+      type: object
+      required: [custom_id]
+      properties:
+        custom_id: { type: string, minLength: 1, maxLength: 128 }
+    Tokens:
+      type: object
+      required: [player_id, access_token, expires_in, refresh_token, created, player]
+      properties:
+        player_id: { type: string }
+        access_token: { type: string }
+        expires_in: { type: integer, description: Seconds }
+        refresh_token: { type: string }
+        created: { type: boolean, description: A new player was created }
+        player: { $ref: '#/components/schemas/Player' }
+    Player:
+      type: object
+      required: [id, display_name, avatar, data, created_at, last_seen_at, storage_bytes, anonymous, banned]
+      properties:
+        id: { type: string, description: 'p_ + 8 hex' }
+        display_name: { type: string }
+        avatar: { type: string }
+        data: { type: object, additionalProperties: true }
+        custom_id: { type: string }
+        anonymous: { type: boolean, description: No device or custom ID link }
+        platform: { type: string }
+        app_version: { type: string }
+        storage_bytes: { type: integer, format: int64 }
+        created_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+        banned: { type: boolean }
+        ban_reason: { type: string }
+    ProfileUpdate:
+      type: object
+      properties:
+        display_name: { type: string, maxLength: 32 }
+        avatar: { type: string, maxLength: 256 }
+        data: { type: object, additionalProperties: true }
+    StorageMeta:
+      type: object
+      required: [key, size_bytes, version, updated_at]
+      properties:
+        key: { type: string }
+        size_bytes: { type: integer }
+        version: { type: integer, format: int64 }
+        updated_at: { type: string, format: date-time }
+    StorageItem:
+      type: object
+      required: [key, value, version, updated_at]
+      properties:
+        key: { type: string }
+        value: {}
+        version: { type: integer, format: int64 }
+        updated_at: { type: string, format: date-time }
+    StorageWrite:
+      type: object
+      required: [value]
+      properties:
+        value: { description: Any JSON value }
+    ClientConfig:
+      type: object
+      required: [version, values, experiments]
+      properties:
+        version: { type: integer, description: 0 when nothing was published yet }
+        values: { type: object, additionalProperties: true }
+        experiments:
+          type: array
+          items: { type: object, additionalProperties: true }
+          description: Running experiments for local assignment (TECH_SPEC §7.3)
+    ScoreSubmit:
+      type: object
+      required: [score]
+      properties:
+        score: { type: integer, format: int64 }
+        metadata: { type: object, additionalProperties: true, description: ≤ 1 KB }
+    ServerScoreSubmit:
+      type: object
+      required: [player_id, score]
+      properties:
+        player_id: { type: string }
+        score: { type: integer, format: int64 }
+        metadata: { type: object, additionalProperties: true }
+    SubmitResult:
+      type: object
+      required: [score, rank, improved, period]
+      properties:
+        score: { type: integer, format: int64, description: The score now on the board }
+        rank: { type: integer, format: int64 }
+        improved: { type: boolean }
+        period: { type: string }
+    ScoreEntry:
+      type: object
+      required: [rank, player_id, display_name, score, updated_at]
+      properties:
+        rank: { type: integer, format: int64 }
+        player_id: { type: string }
+        display_name: { type: string }
+        score: { type: integer, format: int64 }
+        metadata: { type: object, additionalProperties: true }
+        updated_at: { type: string, format: date-time }
+    ScorePage:
+      type: object
+      required: [board, period, total, entries]
+      properties:
+        board: { type: string }
+        period: { type: string }
+        total: { type: integer, format: int64 }
+        entries:
+          type: array
+          items: { $ref: '#/components/schemas/ScoreEntry' }
+    LobbyCreate:
+      type: object
+      properties:
+        max_players: { type: integer, minimum: 2, maximum: 8, default: 4 }
+        metadata: { type: object, additionalProperties: true, description: ≤ 4 KB }
+    JoinRequest:
+      type: object
+      required: [code]
+      properties:
+        code: { type: string, minLength: 6, maxLength: 6 }
+    KickRequest:
+      type: object
+      required: [player_id]
+      properties:
+        player_id: { type: string }
+    LobbyMember:
+      type: object
+      required: [player_id, display_name, slot, joined_at, connection]
+      properties:
+        player_id: { type: string }
+        display_name: { type: string }
+        slot: { type: integer }
+        joined_at: { type: string, format: date-time }
+        connection: { type: string, enum: [direct, relayed, unknown] }
+    RelayAllocation:
+      type: object
+      required: [region, host, port, token, slot, expires_at]
+      properties:
+        region: { type: string }
+        host: { type: string }
+        port: { type: integer }
+        token: { type: string, description: Bind token, valid 60 s }
+        slot: { type: integer }
+        expires_at: { type: string, format: date-time }
+    Lobby:
+      type: object
+      required: [id, code, invite_link, state, host_player_id, max_players, region, members, created_at, metadata]
+      properties:
+        id: { type: string }
+        code: { type: string, description: '6 characters, no 0/O/1/I' }
+        invite_link: { type: string }
+        state: { type: string, enum: [open, in_game, closed] }
+        host_player_id: { type: string }
+        max_players: { type: integer }
+        region: { type: string }
+        metadata: { type: object, additionalProperties: true }
+        members:
+          type: array
+          items: { $ref: '#/components/schemas/LobbyMember' }
+        created_at: { type: string, format: date-time }
+        started_at: { type: string, format: date-time }
+        closed_at: { type: string, format: date-time }
+        close_reason: { type: string }
+        relay: { $ref: '#/components/schemas/RelayAllocation' }
+    RelayReport:
+      type: object
+      required: [region, reports]
+      properties:
+        region: { type: string }
+        reports:
+          type: array
+          items:
+            type: object
+            required: [org_id, game_id, env_id, lobby_id, player_id, rtt_ms, loss_pct, bytes_in, bytes_out]
+            properties:
+              org_id: { type: string }
+              game_id: { type: string }
+              env_id: { type: string }
+              lobby_id: { type: string }
+              player_id: { type: string }
+              rtt_ms: { type: integer }
+              loss_pct: { type: number, format: float }
+              bytes_in: { type: integer, format: int64 }
+              bytes_out: { type: integer, format: int64 }
+    RelayEvent:
+      type: object
+      required: [org_id, game_id, env_id, lobby_id, type, player_id]
+      properties:
+        org_id: { type: string }
+        game_id: { type: string }
+        env_id: { type: string }
+        lobby_id: { type: string }
+        type: { type: string, enum: [host_changed, member_timeout, member_left] }
+        player_id: { type: string, description: The member the event is about (the new host for host_changed) }
+    PlayerPage:
+      type: object
+      required: [players, total]
+      properties:
+        players:
+          type: array
+          items: { $ref: '#/components/schemas/Player' }
+        total: { type: integer, format: int64 }
+        next_before: { type: string, format: date-time }
+    PlayerDetail:
+      type: object
+      required: [player, storage]
+      properties:
+        player: { $ref: '#/components/schemas/Player' }
+        storage:
+          type: array
+          items: { $ref: '#/components/schemas/StorageMeta' }
+    PlayerExport:
+      type: object
+      required: [player, storage, exported_at]
+      properties:
+        player: { $ref: '#/components/schemas/Player' }
+        storage:
+          type: array
+          items: { $ref: '#/components/schemas/StorageItem' }
+        exported_at: { type: string, format: date-time }
+    BanRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 200 }
+    ConfirmPlayer:
+      type: object
+      required: [confirm]
+      properties:
+        confirm: { type: string, description: The player ID, typed to confirm }
+    ConfirmId:
+      type: object
+      required: [confirm]
+      properties:
+        confirm: { type: string, description: The object's ID or code, typed to confirm }
+    ConfigType:
+      type: string
+      enum: [string, int, float, bool, json]
+    ConfigEntry:
+      type: object
+      required: [type, value]
+      properties:
+        type: { $ref: '#/components/schemas/ConfigType' }
+        value: {}
+    ConfigEntryInput:
+      $ref: '#/components/schemas/ConfigEntry'
+    ConfigVersion:
+      type: object
+      required: [version, items, message, source, published_by_name, published_at]
+      properties:
+        version: { type: integer }
+        items:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/ConfigEntry' }
+        message: { type: string }
+        source: { type: string, enum: [console, crossroads, rollback] }
+        published_by_name: { type: string }
+        published_at: { type: string, format: date-time }
+    ConfigVersionSummary:
+      type: object
+      required: [version, message, source, published_by_name, published_at]
+      properties:
+        version: { type: integer }
+        message: { type: string }
+        source: { type: string, enum: [console, crossroads, rollback] }
+        published_by_name: { type: string }
+        published_at: { type: string, format: date-time }
+    DraftChange:
+      type: object
+      required: [key, op, author_name, at]
+      properties:
+        key: { type: string }
+        op: { type: string, enum: [set, delete] }
+        author_name: { type: string }
+        at: { type: string, format: date-time }
+    ConfigDraft:
+      type: object
+      required: [base_version, items, changes, stale]
+      properties:
+        base_version: { type: integer }
+        items:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/ConfigEntry' }
+        changes:
+          type: array
+          items: { $ref: '#/components/schemas/DraftChange' }
+        stale: { type: boolean, description: A newer version was published since the draft started; rebase before publishing }
+    ConfigState:
+      type: object
+      required: [live_version]
+      properties:
+        live_version: { type: integer, description: 0 when nothing was published yet }
+        live: { $ref: '#/components/schemas/ConfigVersion' }
+        draft: { $ref: '#/components/schemas/ConfigDraft' }
+        limits:
+          type: object
+          properties:
+            max_keys: { type: integer }
+            max_value_bytes: { type: integer }
+            max_config_bytes: { type: integer }
+    ConfigDiffEntry:
+      type: object
+      required: [key, change]
+      properties:
+        key: { type: string }
+        change: { type: string, enum: [added, removed, changed] }
+        before: { $ref: '#/components/schemas/ConfigEntry' }
+        after: { $ref: '#/components/schemas/ConfigEntry' }
+    ConfigDiff:
+      type: object
+      required: [from, to, entries]
+      properties:
+        from: { type: string }
+        to: { type: string }
+        entries:
+          type: array
+          items: { $ref: '#/components/schemas/ConfigDiffEntry' }
+    PublishRequest:
+      type: object
+      required: [message, base_version]
+      properties:
+        message: { type: string, maxLength: 200 }
+        base_version: { type: integer, description: The live version the draft was reviewed against }
+    RollbackRequest:
+      type: object
+      required: [version]
+      properties:
+        version: { type: integer }
+        message: { type: string, maxLength: 200 }
+    Leaderboard:
+      type: object
+      required: [id, name, sort, operator, reset, validation, current_period, created_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        sort: { type: string, enum: [desc, asc] }
+        operator: { type: string, enum: [best, latest, sum] }
+        reset: { type: string, enum: [none, daily, weekly, monthly] }
+        validation: { type: string, enum: [client, server_only] }
+        min_score: { type: integer, format: int64 }
+        max_score: { type: integer, format: int64 }
+        current_period: { type: string }
+        created_at: { type: string, format: date-time }
+    LeaderboardCreate:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string, pattern: '^[a-z0-9_]{1,64}$' }
+        name: { type: string, minLength: 1, maxLength: 64 }
+        sort: { type: string, enum: [desc, asc], default: desc }
+        operator: { type: string, enum: [best, latest, sum], default: best }
+        reset: { type: string, enum: [none, daily, weekly, monthly], default: none }
+        validation: { type: string, enum: [client, server_only], default: client }
+        min_score: { type: integer, format: int64 }
+        max_score: { type: integer, format: int64 }
+    LeaderboardUpdate:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 64 }
+        validation: { type: string, enum: [client, server_only] }
+        min_score: { type: integer, format: int64 }
+        max_score: { type: integer, format: int64 }
+        clear_limits: { type: boolean }
+    Module:
+      type: object
+      required: [module, name, enabled, always_on]
+      properties:
+        module: { type: string }
+        name: { type: string }
+        enabled: { type: boolean }
+        always_on: { type: boolean, description: Remote Config is part of core }
+        changed_at: { type: string, format: date-time }
+    ModuleUpdate:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+    CoopSummary:
+      type: object
+      required: [window_minutes, region, players, sessions, open_lobbies, in_game_lobbies, rtt_p50_ms, rtt_p95_ms, loss_pct, relayed_share, relay_bytes, samples]
+      properties:
+        window_minutes: { type: integer }
+        region: { type: string }
+        players: { type: integer, format: int64 }
+        sessions: { type: integer, format: int64 }
+        open_lobbies: { type: integer, format: int64 }
+        in_game_lobbies: { type: integer, format: int64 }
+        rtt_p50_ms: { type: number }
+        rtt_p95_ms: { type: number }
+        loss_pct: { type: number }
+        relayed_share: { type: number, description: 0–1; v1 sessions are always relayed }
+        relay_bytes: { type: integer, format: int64 }
+        samples: { type: integer, format: int64, description: 0 = no telemetry observed in the window }
+    LobbyRow:
+      type: object
+      required: [id, code, state, host_player_id, members, max_players, region, created_at]
+      properties:
+        id: { type: string }
+        code: { type: string }
+        state: { type: string, enum: [open, in_game, closed] }
+        host_player_id: { type: string }
+        members: { type: integer, format: int64 }
+        max_players: { type: integer }
+        region: { type: string }
+        created_at: { type: string, format: date-time }
+        started_at: { type: string, format: date-time }
+        closed_at: { type: string, format: date-time }
+        close_reason: { type: string }
+    SessionStat:
+      type: object
+      required: [player_id, at, rtt_ms, loss_pct, bytes_in, bytes_out, path]
+      properties:
+        player_id: { type: string }
+        at: { type: string, format: date-time }
+        rtt_ms: { type: integer }
+        loss_pct: { type: number }
+        bytes_in: { type: integer, format: int64 }
+        bytes_out: { type: integer, format: int64 }
+        path: { type: string, enum: [direct, relayed] }
+    LobbyDetail:
+      type: object
+      required: [lobby, stats]
+      properties:
+        lobby: { $ref: '#/components/schemas/Lobby' }
+        stats:
+          type: array
+          items: { $ref: '#/components/schemas/SessionStat' }
